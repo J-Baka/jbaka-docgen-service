@@ -9,8 +9,9 @@ import { templateRoutes } from './routes/templates.js';
 import { generationRoutes } from './routes/generations.js';
 import { demoRoutes } from './routes/demo.js';
 import { propertyDemoRoutes, propertyAdminRoutes } from './routes/properties.js';
+import { agentDemoRoutes } from './routes/agent.js';
 
-export async function buildApp() {
+export async function buildApp({ agent } = {}) {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
 
   if (process.env.SENTRY_DSN) Sentry.setupFastifyErrorHandler(app);
@@ -41,6 +42,7 @@ export async function buildApp() {
   await app.register(generationRoutes, { prefix: '/generations' });
   await app.register(demoRoutes, { prefix: '/demo' });
   await app.register(propertyDemoRoutes, { prefix: '/demo' });
+  await app.register(agentDemoRoutes, { prefix: '/demo', ...agent });
   await app.register(propertyAdminRoutes, { prefix: '/properties' });
 
   return app;

@@ -21,4 +21,13 @@ export const config = {
   demoDailyLimit: Number(process.env.DEMO_DAILY_LIMIT ?? 200),
   demoRetentionHours: Number(process.env.DEMO_RETENTION_HOURS ?? 24),
   staleLockMinutes: Number(process.env.STALE_LOCK_MINUTES ?? 5),
+  // Portfolio chat (/demo/agent/*): Salesforce Agent API via an External Client App
+  // (client credentials, JWT tokens). Unset values turn the chat routes off (503).
+  agent: {
+    myDomain: (process.env.SF_MY_DOMAIN || '').replace(/\/$/, ''),
+    clientId: process.env.SF_CLIENT_ID || '',
+    clientSecret: process.env.SF_CLIENT_SECRET || '',
+    agentId: process.env.SF_AGENT_ID || '',
+    dailyChatLimit: Number(process.env.AGENT_DAILY_CHAT_LIMIT ?? 150),
+  },
 };

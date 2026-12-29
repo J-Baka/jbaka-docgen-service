@@ -237,6 +237,34 @@ The portfolio's LocationIQ key only answers requests whose Referer is the portfo
 localhost, so the script sends that header (`TILE_REFERER` to change it). Tiles are cached
 in `out/tile-cache`, so re-runs are quick and free.
 
+### Agentforce chat proxy
+
+The portfolio's chat box talks to an Agentforce agent (`Portfolio_Guide`, built in Agent Script)
+through these routes, because a static site can't hold Salesforce credentials. The service uses
+the [Agent API](https://developer.salesforce.com/docs/ai/agentforce/guide/agent-api-get-started.html)
+with an External Client App and the client credentials flow.
+
+| Route | What it does |
+|---|---|
+| `POST /demo/agent/chats` | Starts an Agent API session → `201 { chatId, welcome, maxMessages, maxChars }` |
+| `POST /demo/agent/chats/:id/messages` | `{ text }` (up to 500 characters) → `{ reply, remaining }` |
+| `POST /demo/agent/chats/:id/end` | Ends the session. POST so the page can send it with `navigator.sendBeacon` |
+
+Fenced in like the other demo routes: 5 new chats per visitor IP per 10 minutes, 20 messages
+a minute, 20 messages per chat, `AGENT_DAILY_CHAT_LIMIT` chats a day in total, and chats expire
+after 30 minutes. The browser only ever sees this service's chat ID, never the Salesforce
+session ID, so the proxy can't be pointed at other sessions.
+
+Setup notes, learned the hard way:
+- The External Client App must issue **JWT-based access tokens** (*Issue JSON Web Token (JWT)-based
+  access tokens for named users*, metadata `isNamedUserJwtEnabled`). With ordinary opaque tokens,
+  the token request works but `api.salesforce.com` answers every session request with an empty `404`.
+- *Enable Client Credentials Flow* has to be on in two places: the app's OAuth settings
+  (`ExtlClntAppGlobalOauthSettings.isClientCredentialsFlowEnabled`) and its Policies tab, which
+  also picks the Run As user (`ExtlClntAppOauthConfigurablePolicies`, stored as
+  `<App>_defaultPolicy`). Redeploying the OAuth settings from an old copy turns the first one off.
+- The agent ID is the `BotDefinition` Id, and the agent must be published and active.
+
 ## How the job queue works
 
 `generations` is both the record of each request and the queue
@@ -265,6 +293,10 @@ Copy `.env.example` to `.env`; compose reads it.
 | `DEMO_RATE_PER_MINUTE` | `5` | Demo creates per visitor IP per minute |
 | `DEMO_DAILY_LIMIT` | `200` | Demo generations allowed per rolling 24 h, all visitors together |
 | `DEMO_RETENTION_HOURS` | `24` | Demo output older than this is deleted |
+| `SF_MY_DOMAIN` | none | Org My Domain URL for the chat proxy. Leave the four `SF_*` values unset to turn the chat off (503) |
+| `SF_CLIENT_ID` / `SF_CLIENT_SECRET` | none | External Client App consumer key and secret |
+| `SF_AGENT_ID` | none | The agent's `BotDefinition` Id |
+| `AGENT_DAILY_CHAT_LIMIT` | `150` | New chats allowed per UTC day, all visitors together |
 | `SUPABASE_DATABASE_URL` | none | Database URL for `docker-compose.supabase.yml` |
 | `DATABASE_SSL` | `off` locally, `require` for Supabase | `off`, `require` or `verify` |
 | `DATABASE_CA_CERT` | none | CA file for `DATABASE_SSL=verify` |
