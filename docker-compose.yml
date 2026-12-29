@@ -1,0 +1,66 @@
+# Local stack: Postgres + one-shot migrations + API + worker + Gotenberg (LibreOffice).
+#   docker compose up --build
+services:
+  db:
+    image: postgis/postgis:17-3.5-alpine # Postgres 17 + PostGIS, same major version as Supabase
+    environment:
+      POSTGRES_USER: docgen
+      POSTGRES_PASSWORD: docgen
+      POSTGRES_DB: docgen
+    ports:
+      # 5433 on the host so it doesn't collide with a locally installed Postgres.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docgen -d docgen"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Runs pending SQL migrations once, then exits. api/worker wait for it to succeed.
+  migrate:
+    build: .
+    command: ["node", "src/migrate.js"]
+    environment:
+      DATABASE_URL: postgres://docgen:docgen@db:5432/docgen
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Headless LibreOffice behind an HTTP API: docx -> pdf.
+  gotenberg:
+    image: gotenberg/gotenberg:9
+
+  api:
+    build: .
+    command: ["node", "--import", "./src/instrument.js", "src/server.js"]
+    environment: &app-env
+      DATABASE_URL: postgres://docgen:docgen@db:5432/docgen
+      GOTENBERG_URL: http://gotenberg:3000
+      PORT: "8080"
+      RUN_WORKER: ${RUN_WORKER:-false} # true = the api also renders jobs
+      API_KEY: ${API_KEY:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    build: .
+    command: ["node", "--import", "./src/instrument.js", "src/worker.js"]
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: "2"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      gotenberg:
+        condition: service_started
+
+volumes:
+  pgdata:

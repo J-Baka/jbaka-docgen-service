@@ -1,0 +1,31 @@
+{
+  "name": "docgen-service",
+  "version": "0.1.0",
+  "description": "Document generation service: JSON + Word template -> DOCX/PDF, with a Postgres-backed job queue.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --import ./src/instrument.js src/server.js",
+    "worker": "node --import ./src/instrument.js src/worker.js",
+    "migrate": "node src/migrate.js",
+    "demo": "node scripts/demo.js",
+    "sample-template": "node scripts/sample-template.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "@fastify/multipart": "^10.1.10",
+    "@fastify/rate-limit": "^11.3.1",
+    "@sentry/node": "^11.29.0",
+    "docxtemplater": "^3.71.3",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1",
+    "pizzip": "^3.3.0"
+  },
+  "devDependencies": {
+    "pngjs": "^7.0.0"
+  }
+}

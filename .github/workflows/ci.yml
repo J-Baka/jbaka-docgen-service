@@ -1,0 +1,43 @@
+name: CI / deploy
+
+# Every push and pull request runs the unit tests. A push to main that passes
+# then deploys the API to Fly.io (app jbaka-docgen-api).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Unit tests: token extraction, mapper, rendering, image tokens. No database needed.
+      - run: npm test
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # One deploy at a time; a newer push waits rather than cancelling one mid-way.
+    concurrency:
+      group: fly-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      # Builds the image on Fly's remote builder and rolls the single machine.
+      # Database migrations are not run here: they need the owner connection string,
+      # which stays out of CI (see README, "Deploying to Fly.io").
+      - run: flyctl deploy --config fly.toml --remote-only --ha=false
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

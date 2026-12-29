@@ -1,0 +1,27 @@
+# Gotenberg (LibreOffice) as a private app: only other apps in your Fly org can reach it,
+# at http://jbaka-docgen-gotenberg.flycast. Flycast goes through Fly Proxy, so the Machine
+# stops when idle and starts again when the worker sends a conversion.
+#   fly deploy -c fly.gotenberg.toml --flycast --no-public-ips
+app = "jbaka-docgen-gotenberg"
+primary_region = "sjc"
+
+[build]
+  image = "gotenberg/gotenberg:9"
+
+[http_service]
+  internal_port = 3000
+  force_https = false
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb" # LibreOffice needs room

@@ -1,0 +1,37 @@
+# Same API + worker + Gotenberg, but the database is Supabase instead of a local container.
+#   docker compose -f docker-compose.supabase.yml up -d --build
+# Needs SUPABASE_DATABASE_URL in .env (session pooler, port 5432: the worker uses LISTEN/NOTIFY,
+# which the transaction pooler on 6543 doesn't support).
+# Migrations are not run from here: the app role can't change the schema. Apply new
+# db/migrations files with the Supabase MCP / SQL editor, or `npm run migrate` with an owner
+# connection string in MIGRATE_DATABASE_URL.
+name: docgen-supabase
+
+services:
+  gotenberg:
+    image: gotenberg/gotenberg:9
+
+  api:
+    build: .
+    command: ["node", "--import", "./src/instrument.js", "src/server.js"]
+    environment: &app-env
+      DATABASE_URL: ${SUPABASE_DATABASE_URL:?Set SUPABASE_DATABASE_URL in .env}
+      DATABASE_SSL: ${DATABASE_SSL:-require}
+      GOTENBERG_URL: http://gotenberg:3000
+      PORT: "8080"
+      RUN_WORKER: ${RUN_WORKER:-false} # true = the api also renders jobs
+      API_KEY: ${API_KEY:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-supabase}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  worker:
+    build: .
+    command: ["node", "--import", "./src/instrument.js", "src/worker.js"]
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: "2"
+    depends_on:
+      - gotenberg
