@@ -7,12 +7,18 @@
 // - status/file lookups only return generations of the demo template
 import { pool } from '../db.js';
 import { config } from '../config.js';
+import { queueDemoGeneration, waitForGeneration } from '../lib/demo-generations.js';
 
 const idParams = {
   type: 'object',
   properties: { id: { type: 'string', format: 'uuid' } },
   required: ['id'],
 };
+
+// ?wait=N holds a file request until the document is ready, so a plain link works right after
+// the job is queued (the chat assistant hands those out). The open request also keeps Fly's
+// Machine awake while it renders.
+const waitQuery = { type: 'object', properties: { wait: { type: 'integer', minimum: 0, maximum: 45, default: 0 } } };
 
 const createBody = {
   type: 'object',
@@ -66,11 +72,6 @@ const toStatus = (row) => ({
   fileUrl: row.status === 'succeeded' ? `/demo/generations/${row.id}/file` : null,
 });
 
-async function demoTemplateId() {
-  const { rows } = await pool.query('select id from templates where name = $1', [config.demoTemplateName]);
-  return rows[0]?.id ?? null;
-}
-
 export async function demoRoutes(app) {
   app.post(
     '/generations',
@@ -83,29 +84,9 @@ export async function demoRoutes(app) {
       const problem = checkDemoData(req.body.data);
       if (problem) return reply.code(400).send({ error: problem });
 
-      const templateId = await demoTemplateId();
-      if (!templateId) return reply.code(503).send({ error: 'The demo template is not set up' });
-
-      // Housekeeping first: old demo output doesn't need to live in the database.
-      await pool.query(
-        `delete from generations where template_id = $1 and created_at < now() - make_interval(hours => $2)`,
-        [templateId, config.demoRetentionHours],
-      );
-
-      const { rows: [{ today }] } = await pool.query(
-        `select count(*)::int as today from generations where template_id = $1 and created_at > now() - interval '1 day'`,
-        [templateId],
-      );
-      if (today >= config.demoDailyLimit) {
-        return reply.code(429).send({ error: 'The demo has hit its daily limit. Please try again tomorrow.' });
-      }
-
-      const { rows } = await pool.query(
-        `insert into generations (template_id, output_format, input)
-         values ($1, $2, $3) returning id, status, output_format, duration_ms`,
-        [templateId, req.body.format, req.body.data],
-      );
-      return reply.code(202).send(toStatus(rows[0]));
+      const { row, status, error } = await queueDemoGeneration(req.body.format, req.body.data);
+      if (error) return reply.code(status).send({ error });
+      return reply.code(202).send(toStatus(row));
     },
   );
 
@@ -122,7 +103,8 @@ export async function demoRoutes(app) {
     return toStatus(rows[0]);
   });
 
-  app.get('/generations/:id/file', { schema: { params: idParams }, config: readLimit }, async (req, reply) => {
+  app.get('/generations/:id/file', { schema: { params: idParams, querystring: waitQuery }, config: readLimit }, async (req, reply) => {
+    if (req.query.wait) await waitForGeneration(req.params.id, req.query.wait * 1000);
     const { rows } = await pool.query(
       `select g.status, g.output, g.output_mime, g.output_format
          from generations g join templates t on t.id = g.template_id

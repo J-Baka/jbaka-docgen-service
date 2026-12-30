@@ -1,0 +1,129 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Portfolio agent actions",
+    "description": "What the Portfolio_Guide Agentforce agent can do through the portfolio's service.",
+    "version": "1.0.0"
+  },
+  "servers": [{ "url": "https://jbaka-docgen-api.fly.dev" }],
+  "paths": {
+    "/agent-actions/listings/search": {
+      "post": {
+        "operationId": "searchListings",
+        "summary": "Find sample rental listings near a place",
+        "description": "Radius search over made-up rental listings with PostGIS, nearest first. Returns up to 5.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListingSearch" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The search ran. placeFound is false when the place was not recognized.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListingResults" } } }
+          },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "401": { "$ref": "#/components/responses/Problem" },
+          "429": { "$ref": "#/components/responses/Problem" },
+          "502": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/agent-actions/documents": {
+      "post": {
+        "operationId": "generateDocument",
+        "summary": "Generate a sample enrollment summary",
+        "description": "Fills a Word template with made-up enrollment data and returns a download link.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DocumentRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The document is ready, or is rendering behind the link.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DocumentResult" } } }
+          },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "401": { "$ref": "#/components/responses/Problem" },
+          "429": { "$ref": "#/components/responses/Problem" },
+          "502": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Problem": {
+        "description": "The request was refused or failed.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      }
+    },
+    "schemas": {
+      "ListingSearch": {
+        "type": "object",
+        "required": ["place"],
+        "properties": {
+          "place": { "type": "string", "description": "US city or area, such as Chicago or Austin, TX" },
+          "radiusMi": { "type": "integer", "format": "int32", "description": "Search radius in miles, 1 to 50. Default 10" },
+          "minBedrooms": { "type": "integer", "format": "int32", "description": "Fewest bedrooms to accept" },
+          "maxRent": { "type": "integer", "format": "int32", "description": "Highest monthly rent in US dollars" },
+          "chatRef": { "type": "string", "description": "Links the result to an open portfolio chat" }
+        }
+      },
+      "Listing": {
+        "type": "object",
+        "properties": {
+          "address": { "type": "string" },
+          "metro": { "type": "string" },
+          "bedrooms": { "type": "integer", "format": "int32" },
+          "rent": { "type": "integer", "format": "int32", "description": "US dollars a month" },
+          "inUnitAccess": { "type": "string", "description": "Yes, No or Pending" },
+          "availableOn": { "type": "string", "format": "date" },
+          "distanceMi": { "type": "number", "format": "double" }
+        }
+      },
+      "ListingResults": {
+        "type": "object",
+        "properties": {
+          "cardShown": { "type": "boolean", "description": "Whether the result is showing as a card in the visitor's chat" },
+          "placeFound": { "type": "boolean" },
+          "place": { "type": "string" },
+          "radiusMi": { "type": "integer", "format": "int32" },
+          "totalCount": { "type": "integer", "format": "int32" },
+          "listings": { "type": "array", "items": { "$ref": "#/components/schemas/Listing" } },
+          "message": { "type": "string" }
+        }
+      },
+      "DocumentRequest": {
+        "type": "object",
+        "properties": {
+          "clientName": { "type": "string", "description": "Name to print on the sample. Default is a made-up name" },
+          "program": { "type": "string", "description": "Housing Stability, Workforce Readiness or Youth Mentoring" },
+          "status": { "type": "string", "description": "Active, Waitlisted or Exited" },
+          "format": { "type": "string", "description": "pdf or docx. Default pdf" },
+          "chatRef": { "type": "string", "description": "Links the result to an open portfolio chat" }
+        }
+      },
+      "DocumentResult": {
+        "type": "object",
+        "properties": {
+          "cardShown": { "type": "boolean", "description": "Whether the result is showing as a card in the visitor's chat" },
+          "ready": { "type": "boolean" },
+          "format": { "type": "string" },
+          "clientName": { "type": "string" },
+          "program": { "type": "string" },
+          "downloadUrl": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}
