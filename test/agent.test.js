@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { createAgentClient, AgentApiError } from '../src/lib/agent-api.js';
+import { createChatEvents } from '../src/lib/chat-events.js';
 import { agentDemoRoutes } from '../src/routes/agent.js';
 
 // ---- Agent API client, against a fake fetch ----
 
-function fakeSalesforce() {
+const sse = (...messages) => messages.map((m) => `event: ${m.type}\ndata: ${JSON.stringify({ timestamp: 1, message: m })}\n\n`).join('');
+
+function fakeSalesforce({ streamBody = '' } = {}) {
   const calls = [];
   let tokens = 0;
   let expireNext = false;
@@ -27,6 +30,13 @@ function fakeSalesforce() {
     }
     if (String(url).endsWith('/sessions/sess-1/messages')) {
       return json(200, { messages: [{ type: 'Inform', message: 'Answer one.' }, { type: 'Inform', message: 'Answer two.' }] });
+    }
+    if (String(url).endsWith('/messages/stream')) {
+      // Deliver a few bytes at a time, so events (and characters) are split across reads.
+      const bytes = new TextEncoder().encode(streamBody);
+      const chunks = [];
+      for (let i = 0; i < bytes.length; i += 7) chunks.push(bytes.slice(i, i + 7));
+      return new Response(ReadableStream.from(chunks), { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
     if (String(url).endsWith('/sessions/missing/messages')) return new Response('', { status: 404 });
     if (init.method === 'DELETE') return new Response('', { status: 204 });
@@ -73,12 +83,61 @@ test('agent client reports a missing session as a 404 error', async () => {
   await assert.rejects(client.send('missing', 1, 'Hello'), (err) => err instanceof AgentApiError && err.status === 404);
 });
 
+test('agent client passes the chat reference only when a variable is configured', async () => {
+  const sf = fakeSalesforce();
+  await createAgentClient(opts(sf)).startSession('key-1', 'ref-1');
+  await createAgentClient({ ...opts(sf), chatVariable: 'chat_ref' }).startSession('key-2', 'ref-2');
+  const [without, withRef] = sf.calls.filter((c) => c.url.endsWith('/sessions')).map((c) => JSON.parse(c.body));
+  assert.ok(!('variables' in without));
+  assert.deepEqual(withRef.variables, [{ name: 'chat_ref', type: 'Text', value: 'ref-2' }]);
+});
+
+async function streamed(...messages) {
+  const sf = fakeSalesforce({ streamBody: sse(...messages) });
+  const events = [];
+  const reply = await createAgentClient(opts(sf)).sendStream('sess-1', 3, 'Hello', (e) => events.push(e));
+  return { reply, events, call: sf.calls.at(-1) };
+}
+
+test('agent client streams progress, pieces and the full reply', async () => {
+  const { reply, events, call } = await streamed(
+    { type: 'ProgressIndicator', message: 'Searching listings' },
+    { type: 'TextChunk', message: 'Found 3 — ' },
+    { type: 'TextChunk', message: 'near Chicago.' },
+    { type: 'Inform', message: 'Found 3 — near Chicago.' },
+    { type: 'TextChunk', message: 'Anything else?' },
+    { type: 'Inform', message: 'Anything else?' },
+    { type: 'EndOfTurn' },
+  );
+  assert.equal(reply, 'Found 3 — near Chicago.\n\nAnything else?');
+  assert.deepEqual(events[0], { type: 'progress', text: 'Searching listings' });
+  assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), reply);
+  assert.equal(call.headers.accept, 'text/event-stream');
+  assert.deepEqual(JSON.parse(call.body), { message: { sequenceId: 3, type: 'Text', text: 'Hello' } });
+});
+
+test('agent client resets the reply when Salesforce rejects the first draft', async () => {
+  const { reply, events } = await streamed(
+    { type: 'TextChunk', message: 'Bad draft' },
+    { type: 'ValidationFailureChunk', message: '' },
+    { type: 'TextChunk', message: 'Good answer' },
+    { type: 'Inform', message: 'Good answer' },
+    { type: 'EndOfTurn' },
+  );
+  assert.equal(reply, 'Good answer');
+  assert.deepEqual(events.map((e) => e.type), ['text', 'reset', 'text']);
+});
+
+test('agent client treats a stream that stops early as a failure', async () => {
+  await assert.rejects(streamed({ type: 'TextChunk', message: 'Half an ans' }), /ended early/);
+});
+
 // ---- Proxy routes, against a fake client ----
 
-async function buildRoutes(client, now = () => Date.parse('2026-12-29T12:00:00Z')) {
+async function buildRoutes(client, now = () => Date.parse('2026-12-29T12:00:00Z'), chatEvents = createChatEvents()) {
   const app = Fastify();
   await app.register(rateLimit, { global: false });
-  await app.register(agentDemoRoutes, { prefix: '/demo', client, now });
+  await app.register(agentDemoRoutes, { prefix: '/demo', client, now, chatEvents });
   return app;
 }
 
@@ -178,4 +237,72 @@ test('chat routes answer 503 when Salesforce is not configured, and 502 when it 
   assert.equal(res.statusCode, 502);
   assert.match(res.json().error, /did not answer/);
   await broken.close();
+});
+
+// ---- Streaming route ----
+
+const parseSse = (body) =>
+  body.trim().split('\n\n').map((e) => {
+    const [, event, data] = e.match(/^event: (.+)\ndata: (.+)$/);
+    return [event, JSON.parse(data)];
+  });
+
+test('stream route relays the reply and shows action results for that chat only', async () => {
+  const chatEvents = createChatEvents();
+  const refs = [];
+  const client = {
+    ...fakeClient(),
+    startSession: async (key, ref) => {
+      refs.push(ref);
+      return { sessionId: `sf-${refs.length}`, welcome: 'Hi' };
+    },
+    sendStream: async (sessionId, seq, text, onEvent) => {
+      onEvent({ type: 'progress', text: 'Searching' });
+      // What /agent-actions does when Salesforce calls back mid-turn
+      assert.equal(chatEvents.publish(refs[0], { type: 'listings', totalCount: 2 }), true);
+      assert.equal(chatEvents.publish(refs[1], { type: 'listings', totalCount: 99 }), false, 'the other chat is not mid-turn');
+      onEvent({ type: 'text', text: 'Two ' });
+      return 'Two found.';
+    },
+  };
+  const app = await buildRoutes(client, undefined, chatEvents);
+  const { chatId } = (await app.inject({ method: 'POST', url: '/demo/agent/chats' })).json();
+  await app.inject({ method: 'POST', url: '/demo/agent/chats' });
+  assert.notEqual(refs[0], chatId, 'the reference Salesforce sees is not the chat id');
+
+  const res = await app.inject({ method: 'POST', url: `/demo/agent/chats/${chatId}/messages/stream`, payload: { text: 'near Chicago' } });
+  assert.equal(res.statusCode, 200);
+  assert.match(res.headers['content-type'], /^text\/event-stream/);
+  assert.deepEqual(parseSse(res.body), [
+    ['progress', { text: 'Searching' }],
+    ['action', { type: 'listings', totalCount: 2 }],
+    ['text', { text: 'Two ' }],
+    ['done', { reply: 'Two found.', remaining: 19 }],
+  ]);
+  assert.equal(chatEvents.publish(refs[0], {}), false, 'nothing listens after the turn');
+  await app.close();
+});
+
+test('stream route reports a failure as an event and frees the chat', async () => {
+  let fail = true;
+  const app = await buildRoutes({
+    ...fakeClient(),
+    sendStream: async () => {
+      if (fail) throw new AgentApiError('down', 502);
+      return 'Back';
+    },
+  });
+  const { chatId } = (await app.inject({ method: 'POST', url: '/demo/agent/chats' })).json();
+  const send = () => app.inject({ method: 'POST', url: `/demo/agent/chats/${chatId}/messages/stream`, payload: { text: 'Hi' } });
+  const [[event, data]] = parseSse((await send()).body);
+  assert.equal(event, 'error');
+  assert.equal(data.status, 502);
+  fail = false;
+  assert.equal(parseSse((await send()).body)[0][1].reply, 'Back');
+  await app.close();
+
+  const unknown = await buildRoutes(fakeClient());
+  const gone = await unknown.inject({ method: 'POST', url: `/demo/agent/chats/${chatId}/messages/stream`, payload: { text: 'Hi' } });
+  assert.equal(gone.statusCode, 410);
+  await unknown.close();
 });

@@ -145,7 +145,7 @@ For the portfolio site, which can't keep a secret ([src/routes/demo.js](src/rout
 |---|---|
 | `POST /demo/generations` | `{ format, data }` → `202`. Always renders the `DEMO_TEMPLATE_NAME` template |
 | `GET /demo/generations/:id` | Status, only for demo generations |
-| `GET /demo/generations/:id/file` | Download |
+| `GET /demo/generations/:id/file` | Download. `?wait=45` holds the request until the file is ready |
 
 What fences them in: one fixed template (uploading and editing templates still needs the key),
 192 KB request bodies (one PNG/JPEG image token up to ~110 KB, other values up to 2,000 characters), `DEMO_RATE_PER_MINUTE` creates per visitor IP (`Fly-Client-IP`),
@@ -247,7 +247,8 @@ with an External Client App and the client credentials flow.
 | Route | What it does |
 |---|---|
 | `POST /demo/agent/chats` | Starts an Agent API session → `201 { chatId, welcome, maxMessages, maxChars }` |
-| `POST /demo/agent/chats/:id/messages` | `{ text }` (up to 500 characters) → `{ reply, remaining }` |
+| `POST /demo/agent/chats/:id/messages` | `{ text }` (up to 500 characters) → `{ reply, actions, remaining }` |
+| `POST /demo/agent/chats/:id/messages/stream` | Same request, answered as server-sent events: `progress`, `text`, `reset`, `action`, then `done` or `error` |
 | `POST /demo/agent/chats/:id/end` | Ends the session. POST so the page can send it with `navigator.sendBeacon` |
 
 Fenced in like the other demo routes: 5 new chats per visitor IP per 10 minutes, 20 messages
@@ -264,6 +265,38 @@ Setup notes, learned the hard way:
   also picks the Run As user (`ExtlClntAppOauthConfigurablePolicies`, stored as
   `<App>_defaultPolicy`). Redeploying the OAuth settings from an old copy turns the first one off.
 - The agent ID is the `BotDefinition` Id, and the agent must be published and active.
+
+### Agent actions
+
+The agent can also act. Salesforce calls these routes, described by
+[openapi/agent-actions.json](openapi/agent-actions.json), with the header `x-api-key: <AGENT_ACTIONS_KEY>`:
+
+| Route | What it does |
+|---|---|
+| `POST /agent-actions/listings/search` | `{ place, radiusMi, minBedrooms, maxRent }` → the 5 nearest sample listings and the total |
+| `POST /agent-actions/documents` | `{ clientName, program, status, format }` → a sample enrollment summary and its download link |
+
+```
+ visitor ──► /demo/agent/…/stream ──► Agent API ──► Portfolio_Guide (Agent Script)
+    ▲                │                                    │ apex:// action
+    │ action card    │ chat reference                     ▼
+    └──────── this service ◄── Named Credential ◄── External Service ◄── Apex
+```
+
+- **Own key.** `AGENT_ACTIONS_KEY` opens only these routes. `API_KEY` can also delete templates and
+  replace listings, so it stays out of Salesforce.
+- **Cards.** Agentforce redacts links in replies (`URL_Redacted`), so results don't travel through the
+  agent's text. Each chat gets a random reference, sent to the agent as the session variable named by
+  `SF_AGENT_CHAT_VARIABLE`. The actions send it back, and the result goes straight into that chat's
+  stream. The response's `cardShown` tells the agent whether the visitor can see it.
+- **Places.** The 50 metros the listings cover are matched by name. For neighborhoods and landmarks,
+  set `LOCATIONIQ_SERVER_KEY` to a separate LocationIQ token.
+- **Limits.** Documents count toward `DEMO_DAILY_LIMIT` like any other demo document.
+
+Turn it on in this order: deploy this service with `AGENT_ACTIONS_KEY` set; deploy the Salesforce
+metadata and publish the agent; then set `SF_AGENT_CHAT_VARIABLE=chat_ref`. The variable goes last
+because the published agent has to declare it before sessions can set it. After changing the spec,
+re-import it in Salesforce (Setup → External Services).
 
 ## How the job queue works
 
@@ -296,6 +329,10 @@ Copy `.env.example` to `.env`; compose reads it.
 | `SF_MY_DOMAIN` | none | Org My Domain URL for the chat proxy. Leave the four `SF_*` values unset to turn the chat off (503) |
 | `SF_CLIENT_ID` / `SF_CLIENT_SECRET` | none | External Client App consumer key and secret |
 | `SF_AGENT_ID` | none | The agent's `BotDefinition` Id |
+| `SF_AGENT_CHAT_VARIABLE` | none | API-settable agent variable that carries the chat reference (`chat_ref`). Unset = no result cards |
+| `AGENT_ACTIONS_KEY` | none | Key Salesforce sends to `/agent-actions/*`. Unset turns those routes off (503) |
+| `LOCATIONIQ_SERVER_KEY` | none | Optional geocoder for places outside the 50 metros. Not the portfolio's browser key |
+| `PUBLIC_URL` | `http://localhost:<PORT>` | Base of the download links the document action returns |
 | `AGENT_DAILY_CHAT_LIMIT` | `150` | New chats allowed per UTC day, all visitors together |
 | `SUPABASE_DATABASE_URL` | none | Database URL for `docker-compose.supabase.yml` |
 | `DATABASE_SSL` | `off` locally, `require` for Supabase | `off`, `require` or `verify` |

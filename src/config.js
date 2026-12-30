@@ -28,6 +28,15 @@ export const config = {
     clientId: process.env.SF_CLIENT_ID || '',
     clientSecret: process.env.SF_CLIENT_SECRET || '',
     agentId: process.env.SF_AGENT_ID || '',
+    // Name of an API-settable variable in the agent that carries this service's chat reference
+    // into its actions. Leave unset until the published agent declares it (see README).
+    chatVariable: process.env.SF_AGENT_CHAT_VARIABLE || '',
     dailyChatLimit: Number(process.env.AGENT_DAILY_CHAT_LIMIT ?? 150),
+  },
+  // Actions the agent calls back into (/agent-actions/*). No key = routes off (503).
+  agentActions: {
+    apiKey: process.env.AGENT_ACTIONS_KEY || '',
+    geocoderKey: process.env.LOCATIONIQ_SERVER_KEY || '',
+    publicUrl: (process.env.PUBLIC_URL || `http://localhost:${process.env.PORT ?? 8080}`).replace(/\/$/, ''),
   },
 };

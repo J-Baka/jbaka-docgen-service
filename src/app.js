@@ -10,6 +10,8 @@ import { generationRoutes } from './routes/generations.js';
 import { demoRoutes } from './routes/demo.js';
 import { propertyDemoRoutes, propertyAdminRoutes } from './routes/properties.js';
 import { agentDemoRoutes } from './routes/agent.js';
+import { agentActionRoutes } from './routes/agent-actions.js';
+import { createChatEvents } from './lib/chat-events.js';
 
 export async function buildApp({ agent } = {}) {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
@@ -21,9 +23,10 @@ export async function buildApp({ agent } = {}) {
   // Only routes that opt in with config.rateLimit are limited (the public /demo routes).
   await app.register(rateLimit, { global: false });
 
-  // Optional shared-secret auth. /health and the fenced-in /demo routes stay open.
+  // Optional shared-secret auth. /health and the fenced-in /demo routes stay open;
+  // /agent-actions checks its own, narrower key.
   app.addHook('onRequest', async (req, reply) => {
-    if (!config.apiKey || req.url === '/health' || req.url.startsWith('/demo/') || req.method === 'OPTIONS') return;
+    if (!config.apiKey || req.url === '/health' || req.url.startsWith('/demo/') || req.url.startsWith('/agent-actions/') || req.method === 'OPTIONS') return;
     if (req.headers['x-api-key'] !== config.apiKey) {
       return reply.code(401).send({ error: 'Missing or invalid x-api-key header' });
     }
@@ -42,7 +45,10 @@ export async function buildApp({ agent } = {}) {
   await app.register(generationRoutes, { prefix: '/generations' });
   await app.register(demoRoutes, { prefix: '/demo' });
   await app.register(propertyDemoRoutes, { prefix: '/demo' });
-  await app.register(agentDemoRoutes, { prefix: '/demo', ...agent });
+  // Actions the agent runs come back through /agent-actions; this links them to the open chat.
+  const chatEvents = createChatEvents();
+  await app.register(agentDemoRoutes, { prefix: '/demo', chatEvents, ...agent });
+  await app.register(agentActionRoutes, { prefix: '/agent-actions', chatEvents });
   await app.register(propertyAdminRoutes, { prefix: '/properties' });
 
   return app;

@@ -15,9 +15,12 @@ primary_region = "sjc" # San Jose, next to the Supabase project in us-west-1
   # The live portfolio, plus its Vite dev server for local testing.
   CORS_ORIGIN = "https://j-baka.github.io,http://localhost:5173"
   SENTRY_ENVIRONMENT = "production"
+  # Base of the download links the chat assistant hands out.
+  PUBLIC_URL = "https://jbaka-docgen-api.fly.dev"
   RUN_WORKER = "true"
   WORKER_CONCURRENCY = "2"
-  # Secrets (fly secrets set): DATABASE_URL, API_KEY, optional SENTRY_DSN
+  # Secrets (fly secrets set): DATABASE_URL, API_KEY, SF_*, AGENT_ACTIONS_KEY,
+  # optional SENTRY_DSN, LOCATIONIQ_SERVER_KEY
 
 # On stop, the API stops taking requests, then finishes in-flight jobs (a cold PDF can take ~15s).
 kill_signal = "SIGTERM"
